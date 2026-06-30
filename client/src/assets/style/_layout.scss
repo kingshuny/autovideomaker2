@@ -1,0 +1,143 @@
+// 🚀 전체 래퍼: 모니터 화면 전체를 꽉 채우고 넘어가는 건 숨깁니다.
+.container {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background-color: #000000; // Vercel 다크 테마 기본 배경
+  color: #ffffff;
+  font-size: 14px; /* 표준 글꼴 크기 */
+  font-family: 'Geist', 'Inter', sans-serif;
+
+  // 1. 상단 헤더 (고정 높이)
+  .main-section-header {
+    height: 56px; // 높이 56px
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    background-color: #0a0a0a;
+    border-bottom: 1px solid #222222;
+    flex-shrink: 0; // 🚨 절대 찌그러지지 않도록 방어
+
+    h1 {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #ffffff;
+      user-select: none;
+      transition: opacity 0.15s ease;
+
+      &:hover {
+        opacity: 0.8;
+      }
+
+      .logo-icon {
+        font-family: 'Geist Mono', monospace;
+        font-weight: 900;
+        font-size: 18px;
+      }
+    }
+  }
+
+  // 2. 하단 프레임 (헤더를 제외한 나머지 영역 전체 차지)
+  .main-section-frame {
+    display: flex;
+    flex: 1; // 남은 공간 100% 흡수
+    overflow: hidden; // 프레임 밖으로 튀어나오는 것 차단
+
+    // 2-1. 좌측 대메뉴 (고정 너비)
+    .main-section-navi {
+      width: 220px; // 너비 220px
+      background-color: #0a0a0a;
+      border-right: 1px solid #222222;
+      flex-shrink: 0; // 🚨 브라우저 창을 줄여도 메뉴창은 안 찌그러짐
+      display: flex;
+      flex-direction: column;
+      padding: 16px 0;
+      gap: 2px;
+
+      // Vercel Style Sidebar Navigation Buttons
+      .menu-btn {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 12px;
+        margin: 2px 12px;
+        color: #888888;
+        font-size: 13px;
+        font-weight: 500;
+        border-radius: 6px;
+        text-decoration: none;
+        transition: all 0.15s ease;
+
+        svg {
+          width: 16px;
+          height: 16px;
+          color: #666666;
+          transition: color 0.15s ease;
+        }
+
+        &:hover {
+          background-color: #171717;
+          color: #ffffff;
+
+          svg {
+            color: #ffffff;
+          }
+        }
+
+        &.active {
+          background-color: #171717;
+          color: #ffffff;
+          font-weight: 600;
+
+          svg {
+            color: #ffffff;
+          }
+        }
+      }
+    }
+
+    // 2-2. 우측 메인 화면 영역 (가변 너비)
+    .main-section {
+      flex: 1; // 좌측 메뉴를 제외한 나머지 화면 전체 흡수
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background-color: #000000;
+      overflow: hidden;
+
+      // 우측 상단 메인 콘텐츠 (Outlet이 렌더링되는 곳)
+      .main-section-content-container {
+        flex: 1; // 푸터를 제외한 공간 모두 흡수
+        padding: 24px; // 내부 여백 24px
+        overflow-y: auto; // 콘텐츠가 길어지면 여기에만 스크롤 생성
+
+        // 스크롤바 커스텀 (디테일 챙기십시오)
+        &::-webkit-scrollbar {
+          width: 6px;
+        }
+        &::-webkit-scrollbar-thumb {
+          background-color: #222222;
+          border-radius: 3px;
+        }
+        &::-webkit-scrollbar-thumb:hover {
+          background-color: #333333;
+        }
+      }
+
+      // 우측 하단 푸터 (필요 시 사용, 고정 높이)
+      .main-section-footer {
+        height: 32px; // 높이 32px
+        background-color: #0a0a0a;
+        border-top: 1px solid #222222;
+        flex-shrink: 0;
+      }
+    }
+  }
+}

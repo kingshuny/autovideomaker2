@@ -1,0 +1,98 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./videomaker.db"
+}
+
+model Gem {
+  id        Int      @id @default(autoincrement())
+  name      String
+  prompt    String
+  createdAt DateTime @default(now())
+}
+
+model Script {
+  id             Int      @id @default(autoincrement())
+  title String?
+  originalText   String   
+  generatedScript String?  
+  status         String   @default("대기") 
+  gemId          Int?     
+  createdAt      DateTime @default(now())
+}
+
+// ==========================================
+// 🚀 V2 마스터 프로젝트 모델 (전체 통제실)
+// ==========================================
+model Project {
+  id               Int      @id @default(autoincrement())
+  status           String   @default("IDLE") // PROCESSING, COMPLETED, FAILED 등
+  progress         Int      @default(0)
+  
+  // 글로벌 설정 (하위 속성이 많으므로 JSON String으로 한 방에 저장)
+  originalText     String   // 원본 대본
+  gemId            Int?     // 적용된 젬스 ID
+  visualConfig     String   // JSON: { engine, style, resolution, seed }
+  renderingConfig  String   // JSON: { hardcodedSubtitleLang, exportLanguages }
+  
+  // 관계 (1:N)
+  localizations    ProjectLocalization[]
+  scenes           Scene[]
+  
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// ==========================================
+// 🌍 국가별 로컬라이징 모델 (유튜브 업로드용 자산)
+// ==========================================
+model ProjectLocalization {
+  id           Int      @id @default(autoincrement())
+  projectId    Int
+  langCode     String   // ko, en, ja, es
+  
+  title        String?
+  description  String?
+  ttsConfig    String?  // JSON: { provider, voiceId }
+  
+  audioUrl     String?  // 통짜 오디오 파일
+  subtitleUrl  String?  // 자막 파일(srt)
+  videoUrl     String?  // 최종 비디오 파일
+  status       String   @default("PENDING")
+
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, langCode]) // 🚀 [추가됨] 프로젝트ID와 언어코드를 묶어서 고유키로 만듦 (Upsert용)
+}
+
+// ==========================================
+// 🎬 씬(Scene) 모델 (병렬 파이프라인 엔진)
+// ==========================================
+model Scene {
+  id             Int      @id @default(autoincrement())
+  projectId      Int
+  index          Int      // 씬 순서 (1, 2, 3...)
+  
+  // 다국어 대본 (JSON String으로 저장하여 1타 4피 처리)
+  scripts        String   // JSON: { "ko": "...", "en": "..." }
+  
+  // 타이밍
+  startMs        Int      @default(0)
+  endMs          Int      @default(0)
+  duration       Float    @default(0)
+  
+  // 생성 계획 및 자산
+  targetType     String   @default("IMAGE") // VIDEO or IMAGE
+  generationPlan String?  // JSON: { imageEngine, videoEngine }
+  imageUrl       String?
+  videoUrl       String?
+  imagePrompt    String?
+  
+  status         String   @default("PENDING") // PENDING, IMAGE_READY, COMPLETED 등
+  error          String?
+
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}

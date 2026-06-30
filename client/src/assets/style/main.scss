@@ -1,0 +1,13 @@
+@use "layout";
+
+// :root {
+//   --defaultResolution: 1920;
+//   font-size: calc(100vw / var(--defaultResolution));
+// }
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box; /* 크기 계산 방식 통일 */
+  text-decoration: none;
+}
