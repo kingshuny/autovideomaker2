@@ -233,4 +233,62 @@ router.post("/:id/regenerate-images", async (req, res) => {
         console.error("❌ regenerate 에러:", err)
     }
 })
+
+router.get("/:id/preview", async (req: Request, res: Response) => {
+    try {
+        const projectId = parseInt(req.params.id as string)
+
+        const project = await prisma.project.findUnique({
+            where: { id: projectId },
+            include: {
+                scenes: { orderBy: { index: "asc" }, take: 1 },
+            },
+        })
+        if (!project) {
+            return res.status(404).json({ error: "프로젝트 없음" })
+        }
+
+        // 기본 언어 결정 (ko > en > es > ja 우선순위)
+        const renderingConfig = JSON.parse(
+            (project.renderingConfig as string) || "{}",
+        )
+        const targetLangs: string[] = renderingConfig.exportLanguages || ["ko"]
+        const LANG_PRIORITY = ["ko", "en", "es", "ja"]
+        const primaryLang =
+            LANG_PRIORITY.find((l) => targetLangs.includes(l)) || targetLangs[0]
+
+        // 마스터 비디오 확인 (합본 우선 → 무음 원본)
+        const exportDir = path.join(
+            process.cwd(),
+            "public",
+            "assets",
+            "exports",
+            String(projectId),
+        )
+
+        let masterVideoUrl: string | null = null
+        const withAudioPath = path.join(
+            exportDir,
+            `master_video_${primaryLang}.mp4`,
+        )
+        const silentPath = path.join(exportDir, "master_video.mp4")
+
+        if (fs.existsSync(withAudioPath)) {
+            masterVideoUrl = `/assets/exports/${projectId}/master_video_${primaryLang}.mp4`
+        } else if (fs.existsSync(silentPath)) {
+            masterVideoUrl = `/assets/exports/${projectId}/master_video.mp4`
+        }
+
+        console.log("masterVideoUrl", masterVideoUrl)
+        console.log("imageUrl", project.scenes[0]?.imageUrl)
+
+        res.json({
+            projectId,
+            masterVideoUrl, // 1순위
+            firstSceneImageUrl: project.scenes[0]?.imageUrl || null, // 2순위
+        })
+    } catch (err: any) {
+        res.status(500).json({ error: err.message })
+    }
+})
 export default router

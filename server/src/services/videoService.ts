@@ -1444,172 +1444,200 @@ export async function step3_3_generateVideosFromImages(projectId: number) {
 
     console.log(`\n🎉 [3공정-3 완료] 모든 비디오 자산 확보 완료!`)
 }
-/**
- * 🎬 [4공정] 비디오 조립 (길이 자동 맞춤) 및 다국어 자막(.srt) 생성
- */
-export async function step4_renderFinalVideoAndSubtitles(projectId: number) {
-    console.log(`\n📦 [4공정] 마스터 비디오 렌더링 및 다국어 자산 추출 가동...`)
+// =====================================================================
+// 🎞️ [4공정] 최종 렌더링 (마스터 비디오 + 언어별 오디오 + 기본언어 합본)
+// =====================================================================
+async function step4_renderFinalVideoAndSubtitles(projectId: number) {
+    console.log(`\n🎞️ [4공정] 최종 렌더링 가동...`)
 
     const project = await prisma.project.findUnique({
         where: { id: projectId },
-        include: { scenes: { orderBy: { index: "asc" } }, localizations: true },
+        include: { scenes: { orderBy: { index: "asc" } } },
     })
-
-    if (!project || project.scenes.length === 0)
-        throw new Error("프로젝트 없음")
+    if (!project) throw new Error("프로젝트 없음")
 
     const renderingConfig = JSON.parse(
         (project.renderingConfig as string) || "{}",
     )
     const targetLangs: string[] = renderingConfig.exportLanguages || ["ko"]
 
-    // ==========================================================
-    // 🎯 STEP 0: 메인 오디오 우선순위 결정 (ko > en > es > ja)
-    // ==========================================================
-    const PRIORITY_ORDER = ["ko", "en", "es", "ja"]
-    let baseLang = targetLangs[0] // 기본값: 배열의 첫 번째 언어
+    // 기본 언어 우선순위: ko > en > 나머지 순서대로
+    const LANG_PRIORITY = ["ko", "en", "es", "ja"]
+    const primaryLang =
+        LANG_PRIORITY.find((l) => targetLangs.includes(l)) || targetLangs[0]
 
-    for (const lang of PRIORITY_ORDER) {
-        if (targetLangs.includes(lang)) {
-            baseLang = lang
-            break // 높은 우선순위 언어를 찾으면 즉시 확정
-        }
-    }
-    console.log(
-        `🎙️ 유튜브 업로드용 마스터 오디오 채택: [${baseLang.toUpperCase()}]`,
+    console.log(`🥇 기본 언어(영상 합본 대상): ${primaryLang.toUpperCase()}`)
+
+    const videoDir = path.join(
+        process.cwd(),
+        "public",
+        "assets",
+        "videos",
+        String(projectId),
     )
-
-    const baseDir = path.join(process.cwd(), "public", "assets")
-    const videoDir = path.join(baseDir, "videos", String(projectId))
-    const audioDir = path.join(baseDir, "audios", String(projectId))
-    const exportDir = path.join(baseDir, "exports", String(projectId))
-
+    const audioDir = path.join(
+        process.cwd(),
+        "public",
+        "assets",
+        "audios",
+        String(projectId),
+    )
+    const exportDir = path.join(
+        process.cwd(),
+        "public",
+        "assets",
+        "exports",
+        String(projectId),
+    )
     if (!fs.existsSync(exportDir)) fs.mkdirSync(exportDir, { recursive: true })
 
-    const finalVideoName = `master_video.mp4`
-    const finalVideoPath = path.join(exportDir, finalVideoName)
-    const isVideoRendered = fs.existsSync(finalVideoPath)
-
     // ==========================================================
-    // 📝 STEP 1: 다국어 자막(.srt) 일괄 생성
+    // 1️⃣ 씬별 비디오를 duration에 맞춰 트림/루프 후 병합 (무음 마스터)
     // ==========================================================
-    console.log(`\n📝 다국어 자막(SRT) 추출 중...`)
-    for (const lang of targetLangs) {
-        const srtFileName = `subtitle_${lang}.srt`
-        const srtFilePath = path.join(exportDir, srtFileName)
+    const masterPath = path.join(exportDir, "master_video.mp4")
 
-        if (fs.existsSync(srtFilePath)) continue
+    if (!fs.existsSync(masterPath)) {
+        console.log(`🎬 마스터 비디오(무음) 조립 중...`)
 
-        let srtContent = ""
-        let subtitleIndex = 1
+        const listPath = path.join(exportDir, "video_list.txt")
+        let listTxt = ""
 
         for (const scene of project.scenes) {
-            const text = JSON.parse(scene.scripts as string)[lang]
-            if (!text) continue
+            if (!scene.videoUrl) {
+                throw new Error(
+                    `❌ 씬 ${scene.index} 비디오 없음. 3-3공정 미완료.`,
+                )
+            }
 
-            const startTime = formatSrtTime(scene.startMs)
-            const endTime = formatSrtTime(scene.endMs)
-
-            srtContent += `${subtitleIndex}\n${startTime} --> ${endTime}\n${text}\n\n`
-            subtitleIndex++
-        }
-
-        fs.writeFileSync(srtFilePath, srtContent)
-        console.log(`✅ [${lang.toUpperCase()}] 자막 파일 확보: ${srtFileName}`)
-    }
-
-    // ==========================================================
-    // 🎞️ STEP 2: 마스터 비디오 조립 (우선순위 오디오 기반)
-    // ==========================================================
-    if (!isVideoRendered) {
-        const concatListPath = path.join(exportDir, `master_concat_list.txt`)
-        let concatTxtContent = ""
-        const tempChunkFiles: string[] = []
-
-        console.log(`\n✂️ 씬별 비디오 길이 최적화 재단 중...`)
-
-        for (const scene of project.scenes) {
-            const originalVideoPath = path.join(
+            const srcPath = path.join(
                 process.cwd(),
                 "public",
                 scene.videoUrl as string,
             )
-            const chunkVideoPath = path.join(
-                exportDir,
-                `temp_chunk_master_${scene.index}.mp4`,
-            )
-            tempChunkFiles.push(chunkVideoPath)
+            const trimmedPath = path.join(exportDir, `trim_${scene.index}.mp4`)
 
-            const targetDuration = scene.duration > 0 ? scene.duration : 3.0
+            const targetDur = (scene.duration as number) || 5
 
-            try {
-                const ffmpegCmd = `ffmpeg -y -stream_loop -1 -i "${originalVideoPath}" -t ${targetDuration} -c:v libx264 -preset ultrafast -pix_fmt yuv420p -an "${chunkVideoPath}" -loglevel error`
-                execSync(ffmpegCmd)
-                concatTxtContent += `file '${chunkVideoPath}'\n`
-            } catch (err) {
-                console.error(`❌ [씬 ${scene.index}] 비디오 재단 실패.`)
-                throw err
+            if (!fs.existsSync(trimmedPath)) {
+                // 원본(5초)보다 길면 루프, 짧으면 트림
+                execSync(
+                    `ffmpeg -y -stream_loop -1 -i "${srcPath}" -t ${targetDur} ` +
+                        `-an -c:v libx264 -preset fast -crf 23 -r 30 ` +
+                        `-vf "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2" ` +
+                        `"${trimmedPath}" -loglevel error`,
+                )
             }
+
+            listTxt += `file '${trimmedPath}'\n`
         }
 
-        fs.writeFileSync(concatListPath, concatTxtContent)
+        fs.writeFileSync(listPath, listTxt)
 
-        // ==========================================================
-        // 📦 STEP 3: 조각 병합 및 마스터 오디오 덧씌우기
-        // ==========================================================
-        console.log(
-            `🎬 마스터 비디오 렌더링 중 (영상 + ${baseLang.toUpperCase()} 오디오)...`,
-        )
-        const masterAudioPath = path.join(
-            audioDir,
-            `full_audio_${baseLang}.mp3`,
+        execSync(
+            `ffmpeg -y -f concat -safe 0 -i "${listPath}" ` +
+                `-c:v libx264 -preset fast -crf 23 -an "${masterPath}" -loglevel error`,
         )
 
-        if (!fs.existsSync(masterAudioPath))
-            throw new Error("마스터 오디오 파일이 존재하지 않습니다.")
-
-        try {
-            // 🚨 [수정] -shortest 옵션 삭제! 비디오 타임라인(11.16초)을 끝까지 유지합니다.
-            const mergeCmd = `ffmpeg -y -f concat -safe 0 -i "${concatListPath}" -i "${masterAudioPath}" -c:v copy -c:a aac -map 0:v:0 -map 1:a:0 "${finalVideoPath}" -loglevel error`
-            execSync(mergeCmd)
-            console.log(`🎉 마스터 비디오 자산 확보: ${finalVideoName}`)
-        } catch (err) {
-            console.error(`❌ 마스터 렌더링 실패:`, err)
-            throw err
-        } finally {
-            if (fs.existsSync(concatListPath)) fs.unlinkSync(concatListPath)
-            for (const tempFile of tempChunkFiles) {
-                if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile)
-            }
-        }
+        fs.unlinkSync(listPath)
+        console.log(`✅ 마스터 비디오(무음) 완성: ${masterPath}`)
     } else {
-        console.log(`⏩ [4공정 PASS] 마스터 비디오가 이미 존재합니다.`)
+        console.log(`⏩ 마스터 비디오 이미 존재, 건너뜁니다.`)
     }
 
     // ==========================================================
-    // 🗄️ STEP 4: DB 업데이트 (유튜브 업로드용 자산 매핑)
+    // 2️⃣ 언어별 오디오 트랙 복사 (다국어 트랙 업로드용)
     // ==========================================================
-    // 다른 언어들의 오디오 파일(full_audio_lang.mp3)은 이미 3-2공정에서 audios 폴더에 안전하게 구워져 있습니다.
     for (const lang of targetLangs) {
-        const srtFileName = `subtitle_${lang}.srt`
-        const audioFileName = `full_audio_${lang}.mp3`
+        const srcAudio = path.join(audioDir, `full_audio_${lang}.mp3`)
+        const destAudio = path.join(exportDir, `audio_${lang}.mp3`)
 
-        await prisma.projectLocalization.upsert({
-            where: { projectId_langCode: { projectId, langCode: lang } },
-            update: {
-                videoUrl: `/assets/exports/${projectId}/${finalVideoName}`, // 🚀 모두 1개의 마스터 비디오를 바라봄
-                subtitleUrl: `/assets/exports/${projectId}/${srtFileName}`, // 각자의 자막 파일
-                audioUrl: `/assets/audios/${projectId}/${audioFileName}`, // 🚀 유튜브 다국어 더빙 추가를 위한 개별 오디오 파일
-                status: "COMPLETED",
-            },
-            create: {
-                projectId,
-                langCode: lang,
-                videoUrl: `/assets/exports/${projectId}/${finalVideoName}`,
-                subtitleUrl: `/assets/exports/${projectId}/${srtFileName}`,
-                audioUrl: `/assets/audios/${projectId}/${audioFileName}`,
-                status: "COMPLETED",
-            },
-        })
+        if (!fs.existsSync(srcAudio)) {
+            throw new Error(`❌ ${lang} 오디오 없음. 3-2공정 미완료.`)
+        }
+
+        if (!fs.existsSync(destAudio)) {
+            fs.copyFileSync(srcAudio, destAudio)
+            console.log(`✅ [${lang.toUpperCase()}] 오디오 트랙 복사 완료`)
+        }
     }
+
+    // ==========================================================
+    // 3️⃣ 🆕 기본 언어 오디오를 마스터 비디오에 합성 (유튜브 업로드용)
+    // ==========================================================
+    const primaryAudioPath = path.join(exportDir, `audio_${primaryLang}.mp3`)
+    const finalWithAudioPath = path.join(
+        exportDir,
+        `master_video_${primaryLang}.mp4`,
+    )
+
+    if (!fs.existsSync(finalWithAudioPath)) {
+        console.log(
+            `🔊 기본 언어(${primaryLang.toUpperCase()}) 오디오 합성 중...`,
+        )
+
+        execSync(
+            `ffmpeg -y -i "${masterPath}" -i "${primaryAudioPath}" ` +
+                `-c:v copy -c:a aac -b:a 192k ` +
+                `-map 0:v:0 -map 1:a:0 -shortest ` +
+                `"${finalWithAudioPath}" -loglevel error`,
+        )
+
+        console.log(`✅ 기본 언어 합본 완성: master_video_${primaryLang}.mp4`)
+    } else {
+        console.log(`⏩ 기본 언어 합본 이미 존재, 건너뜁니다.`)
+    }
+
+    // ==========================================================
+    // 4️⃣ 언어별 자막 파일(.srt) 생성
+    // ==========================================================
+    for (const lang of targetLangs) {
+        const srtPath = path.join(exportDir, `subtitle_${lang}.srt`)
+
+        if (!fs.existsSync(srtPath)) {
+            let srtContent = ""
+            let srtIndex = 1
+
+            for (const scene of project.scenes) {
+                const scripts = JSON.parse(scene.scripts as string)
+                const text = (scripts[lang] || "").replace(/\\n/g, "\n").trim()
+                if (!text) continue
+
+                const startMs = scene.startMs as number
+                const endMs = scene.endMs as number
+
+                srtContent += `${srtIndex}\n`
+                srtContent += `${msToSrtTime(startMs)} --> ${msToSrtTime(endMs)}\n`
+                srtContent += `${text}\n\n`
+                srtIndex++
+            }
+
+            fs.writeFileSync(srtPath, srtContent)
+            console.log(`✅ [${lang.toUpperCase()}] 자막 생성 완료`)
+        }
+    }
+
+    // ==========================================================
+    // 5️⃣ 프로젝트 완료 처리
+    // ==========================================================
+    await prisma.project.update({
+        where: { id: projectId },
+        data: { status: "COMPLETED", progress: 100 },
+    })
+
+    console.log(`\n🎉 [4공정 완료] 최종 출력물:`)
+    console.log(`   📹 master_video.mp4 (무음 원본)`)
+    console.log(`   📹 master_video_${primaryLang}.mp4 (기본 언어 합본) 🆕`)
+    console.log(
+        `   🔊 audio_{lang}.mp3 × ${targetLangs.length}개 (다국어 트랙)`,
+    )
+    console.log(`   📝 subtitle_{lang}.srt × ${targetLangs.length}개 (자막)`)
+}
+
+// SRT 시간 포맷 변환 (ms → 00:00:00,000)
+function msToSrtTime(ms: number): string {
+    const h = Math.floor(ms / 3600000)
+    const m = Math.floor((ms % 3600000) / 60000)
+    const s = Math.floor((ms % 60000) / 1000)
+    const msRemain = ms % 1000
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(msRemain).padStart(3, "0")}`
 }
